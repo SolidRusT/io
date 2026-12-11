@@ -390,10 +390,24 @@ class ThreadableTest:
 
     def clientRun(self, test_func):
         import scheduler
+        from carboniotests.pump import pump_tasklets
+
         t = scheduler.tasklet(self._clientRun)(test_func)
-        while t.alive:
-            scheduler.run()
-            socket.dispatch()
+
+        def on_stall(error):
+            # The tasklet will never run again: release the events the main
+            # thread waits on unconditionally (setUp's client_ready.wait()
+            # and the addCleanup(self.done.wait)) and deliver the error via
+            # the queue the test framework re-raises on the main thread.
+            # Without this the deadline trade would be a silent deadlock.
+            self.queue.put(error)
+            self.client_ready.set()
+            self.done.set()
+
+        pump_tasklets(lambda: t.alive,
+                      "ThreadableTest.clientRun waiting for %r to finish"
+                      % (test_func,),
+                      on_stall=on_stall)
 
     def _clientRun(self, test_func):
         self.server_ready.wait()
@@ -6951,10 +6965,10 @@ class CreateServerFunctionalTest(unittest.TestCase):
 
         def stackless_run(port):
             import scheduler
+            from carboniotests.pump import pump_tasklets
             t = scheduler.tasklet(run)(port)
-            while t.alive:
-                scheduler.run()
-                socket.dispatch()
+            pump_tasklets(lambda: t.alive,
+                          "echo_server thread waiting for the server tasklet to finish")
 
         self.thread = threading.Thread(target=stackless_run, args=(port,))
         self.thread.start()
@@ -7185,9 +7199,14 @@ class CarbonIoTest(SocketPairTest):
 
         scheduler.tasklet(self.cli.sendpacket)(MSG)
 
-        while receive_tasklet.alive:
-            scheduler.schedule()
-            socket.dispatch()
+        # Bounded by the shared spin guard (kush/io tracker item 139):
+        # if the receive never completes this loop spins forever inside
+        # the tasklet. pump_schedule keeps scheduler.schedule() semantics
+        # (this loop runs INSIDE a tasklet; scheduler.run() is not
+        # callable from there).
+        from carboniotests.pump import pump_schedule
+        pump_schedule(lambda: receive_tasklet.alive,
+                      "test_recvpacket_eats_data waiting for the receive tasklet")
 
         self.assertEqual(0, sequence)
         self.assertEqual(MSG, msg)
@@ -7473,7 +7492,7 @@ def setUpModule():
 
 if __name__ == "__main__":
     import scheduler
+    from carboniotests.pump import pump_tasklets
     t = scheduler.tasklet(unittest.main)(verbosity=2)
-    while t.alive:
-        scheduler.run()
-        socket.dispatch()
+    pump_tasklets(lambda: t.alive,
+                  "test_socket __main__ waiting for unittest.main to finish")

@@ -81,10 +81,9 @@ def main():
 
         def run(self, test):
             scheduler.tasklet(self._run_impl)(test)
-            while self.result is None:
-                scheduler.run()
-                socket.dispatch()
-
+            from carboniotests.pump import pump_tasklets
+            pump_tasklets(lambda: self.result is None,
+                          "TaskletTestRunner waiting for the unittest run to finish")
             return self.result
 
         def _run_impl(self, test):

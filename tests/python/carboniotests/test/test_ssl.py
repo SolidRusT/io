@@ -2565,10 +2565,10 @@ class ThreadedEchoServer(threading.Thread):
 
         def run(self):
             import scheduler
+            from carboniotests.pump import pump_tasklets
             scheduler.tasklet(self._run)()
-            while getattr(self._run, "running", True):
-                scheduler.run()
-                socket.dispatch()
+            pump_tasklets(lambda: getattr(self._run, "running", True),
+                          "ThreadedEchoServer run loop waiting for _run to finish")
 
         def _run(self):
             self.running = True
@@ -3408,10 +3408,10 @@ class ThreadedTests(unittest.TestCase):
 
         def listener():
             import scheduler
+            from carboniotests.pump import pump_tasklets
             scheduler.tasklet(_listener)()
-            while getattr(_listener, "running", True):
-                scheduler.run()
-                socket.dispatch()
+            pump_tasklets(lambda: getattr(_listener, "running", True),
+                          "socketserver listener thread waiting for the listener tasklet")
 
         def connector():
             listener_ready.wait()
@@ -3951,10 +3951,10 @@ class ThreadedTests(unittest.TestCase):
             _serve.running = False
         def serve():
             import scheduler
+            from carboniotests.pump import pump_tasklets
             scheduler.tasklet(_serve)()
-            while getattr(_serve, "running", True):
-                scheduler.run()
-                socket.dispatch()
+            pump_tasklets(lambda: getattr(_serve, "running", True),
+                          "ssl server thread waiting for the serve tasklet")
 
         t = threading.Thread(target=serve)
         t.start()
@@ -5081,10 +5081,10 @@ class TestPreHandshakeClose(unittest.TestCase):
 
         def run(self):
             import scheduler
+            from carboniotests.pump import pump_tasklets
             t = scheduler.tasklet(self._run)()
-            while t.alive:
-                scheduler.run()
-                socket.dispatch()
+            pump_tasklets(lambda: t.alive,
+                          "SSL listener thread waiting for the listener tasklet")
 
         def _run(self):
             self.listener = socket.socket()
@@ -5503,7 +5503,7 @@ def setUpModule():
 
 if __name__ == "__main__":
     import scheduler
+    from carboniotests.pump import pump_tasklets
     t = scheduler.tasklet(unittest.main)(verbosity=2)
-    while t.alive:
-        scheduler.run()
-        socket.dispatch()
+    pump_tasklets(lambda: t.alive,
+                  "test_ssl __main__ waiting for unittest.main to finish")
